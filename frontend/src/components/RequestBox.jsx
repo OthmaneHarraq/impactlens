@@ -3,19 +3,22 @@ import { useState } from 'react'
 // Rough token estimate: about 4 characters per token for English text.
 const estimateTokens = (text) => Math.ceil(text.length / 4)
 
-export default function RequestBox({ disabled, onSubmit, hint }) {
+export default function RequestBox({ disabled, onSubmit, hint, title = 'Ask a question' }) {
   const [question, setQuestion] = useState('')
   const canSubmit = !disabled && question.trim().length > 0
 
-  function submit(e) {
+  // The box is cleared only when the request succeeds, so a failed request can be retried.
+  async function submit(e) {
     e.preventDefault()
-    if (canSubmit) onSubmit(question.trim())
+    if (!canSubmit) return
+    if (await onSubmit(question.trim())) setQuestion('')
   }
 
   return (
-    <form className="panel request-box" onSubmit={submit}>
-      <h2>Ask a question</h2>
+    <form className="panel request-box" onSubmit={submit} data-testid="request-box">
+      <h2>{title}</h2>
       <textarea
+        data-testid="question"
         rows={5}
         value={question}
         onChange={(e) => setQuestion(e.target.value)}
@@ -27,7 +30,7 @@ export default function RequestBox({ disabled, onSubmit, hint }) {
           {question.length.toLocaleString()} characters · ~{estimateTokens(question).toLocaleString()} tokens
         </span>
         {hint && <span className="hint">{hint}</span>}
-        <button type="submit" className="primary" disabled={!canSubmit}>Analyze</button>
+        <button type="submit" className="primary" disabled={!canSubmit} data-testid="submit">Analyze</button>
       </div>
     </form>
   )

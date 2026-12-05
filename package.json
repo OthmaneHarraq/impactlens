@@ -6,11 +6,14 @@
   "author": "Othmane Harraq",
   "scripts": {
     "setup": "npm run setup:backend && npm run setup:frontend",
-    "setup:backend": "python -m venv .venv && .venv\\Scripts\\python -m pip install --upgrade pip && .venv\\Scripts\\python -m pip install -r requirements.txt",
+    "setup:backend": "python -m venv .venv && .venv\\Scripts\\python -m pip install --upgrade pip && .venv\\Scripts\\python -m pip install -r requirements.txt && .venv\\Scripts\\python -m playwright install chromium",
     "setup:frontend": "npm --prefix frontend install",
     "dev:backend": ".venv\\Scripts\\python -m uvicorn backend.main:app --reload --reload-dir backend --port 8000",
     "dev:frontend": "npm --prefix frontend run dev",
     "ingest": ".venv\\Scripts\\python scripts\\ingest_rag.py",
-    "eval": ".venv\\Scripts\\python scripts\\run_eval.py"
+    "eval": ".venv\\Scripts\\python scripts\\run_eval.py",
+    "test": ".venv\\Scripts\\python -m pytest",
+    "test:live": ".venv\\Scripts\\python -m pytest -m live",
+    "ui:check": ".venv\\Scripts\\python scripts\\ui_check.py"
   }
 }

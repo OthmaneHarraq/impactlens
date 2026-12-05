@@ -1,0 +1,223 @@
+"""Automated UI check with Playwright: drives the real app (real Gemini calls) and saves screenshots.
+
+Usage (from the repo root):
+    .venv\\Scripts\\python scripts\\ui_check.py                  # full check (refinement v1-v3)
+    .venv\\Scripts\\python scripts\\ui_check.py --scenario basic # profile, upload, one question
+
+If the dev servers aren't running, the script starts them and stops them at the end.
+Screenshots go to docs/screenshots/ at 1920x1080 (full page).
+"""
+import argparse
+import json
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+from playwright.sync_api import Page, sync_playwright
+
+ROOT = Path(__file__).resolve().parent.parent
+SHOTS = ROOT / "docs" / "screenshots"
+FRONTEND = "http://localhost:5173"
+BACKEND = "http://127.0.0.1:8000"
+UI_CHECK_TAG = "(UI check)"
+ANSWER_TIMEOUT_MS = 6 * 60 * 1000  # agent runs with retries can take a few minutes
+
+TUTORING_PROFILE = {
+    "name": f"Bright Futures Tutoring {UI_CHECK_TAG}",
+    "mission": "Help middle and high school students in North Philadelphia catch up in math through free small-group tutoring.",
+    "programs": "After-school tutoring\nSummer bridge",
+    "metrics": "Sessions attended\nPre/post math test scores\nStudents served per school",
+    "audience": "Funders",
+    "tone": "persuasive",
+    "length": "medium",
+}
+
+
+# --- Dev servers --------------------------------------------------------------------
+def _up(url: str) -> bool:
+    try:
+        urllib.request.urlopen(url, timeout=2)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def start_servers() -> list[subprocess.Popen]:
+    started = []
+    logs = ROOT / "runtime"
+    logs.mkdir(exist_ok=True)
+    if not _up(f"{BACKEND}/api/health"):
+        print("Starting backend...")
+        started.append(subprocess.Popen(
+            [str(ROOT / ".venv" / "Scripts" / "python.exe"), "-m", "uvicorn", "backend.main:app", "--port", "8000"],
+            cwd=ROOT, stdout=open(logs / "ui_backend.log", "w"), stderr=subprocess.STDOUT))
+    if not _up(FRONTEND):
+        print("Starting frontend...")
+        started.append(subprocess.Popen("npm --prefix frontend run dev", cwd=ROOT, shell=True,
+                                        stdout=open(logs / "ui_frontend.log", "w"), stderr=subprocess.STDOUT))
+    deadline = time.time() + 90
+    while not (_up(f"{BACKEND}/api/health") and _up(FRONTEND)):
+        if time.time() > deadline:
+            stop_servers(started)
+            sys.exit("Dev servers did not start within 90s; see runtime/ui_*.log")
+        time.sleep(1)
+    return started
+
+
+def stop_servers(procs: list[subprocess.Popen]) -> None:
+    for p in procs:
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+
+
+def api(method: str, path: str, body: dict | None = None):
+    req = urllib.request.Request(f"{BACKEND}/api{path}", method=method,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read() or "null")
+
+
+def remove_old_check_profiles() -> None:
+    for p in api("GET", "/profiles"):
+        if UI_CHECK_TAG in p["name"]:
+            api("DELETE", f"/profiles/{p['id']}")
+
+
+# --- UI steps ---------------------------------------------------------------------
+class Shooter:
+    def __init__(self, page: Page, prefix: str):
+        self.page, self.prefix, self.n, self.saved = page, prefix, 0, []
+
+    def __call__(self, name: str) -> Path:
+        self.n += 1
+        path = SHOTS / f"{self.prefix}_{self.n:02d}_{name}.png"
+        self.page.wait_for_timeout(400)  # let images and layout settle
+        self.page.screenshot(path=str(path), full_page=True)
+        self.saved.append(path)
+        print(f"  screenshot: {path.relative_to(ROOT)}")
+        return path
+
+
+def create_profile(page: Page, profile: dict) -> None:
+    page.get_by_test_id("profile-new").click()
+    page.get_by_test_id("profile-name").fill(profile["name"])
+    page.get_by_test_id("profile-mission").fill(profile["mission"])
+    page.get_by_test_id("profile-programs").fill(profile["programs"])
+    page.get_by_test_id("profile-metrics").fill(profile["metrics"])
+    page.get_by_test_id("profile-audience").fill(profile["audience"])
+    page.get_by_test_id("profile-tone").select_option(profile["tone"])
+    page.get_by_test_id("profile-length").select_option(profile["length"])
+    page.get_by_test_id("profile-save").click()
+    page.get_by_test_id("profile-message").filter(has_text="Saved").wait_for()
+
+
+def upload(page: Page, csv_name: str) -> None:
+    page.get_by_test_id("file-input").set_input_files(str(ROOT / "sample_data" / csv_name))
+    page.get_by_test_id("data-preview").wait_for()
+
+
+def ask(page: Page, question: str, shoot: Shooter | None = None, running_shot: str | None = None) -> None:
+    """Submit a question, wait while the status banner is shown, then fail if an error appeared."""
+    page.get_by_test_id("question").fill(question)
+    page.get_by_test_id("submit").click()
+    banner = page.locator(".status-banner")
+    banner.wait_for(state="visible", timeout=15000)
+    if shoot and running_shot:
+        page.wait_for_timeout(2500)  # let the status move past "Starting..."
+        shoot(running_shot)
+    banner.wait_for(state="hidden", timeout=ANSWER_TIMEOUT_MS)
+    error = page.get_by_test_id("error")
+    if error.count():
+        raise RuntimeError(f"App showed an error: {error.inner_text()}")
+    page.get_by_test_id("report").wait_for()
+    page.wait_for_load_state("networkidle")
+
+
+def run(scenario: str, headed: bool) -> list[Path]:
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    prefix = scenario
+    for old in SHOTS.glob(f"{prefix}_*.png"):
+        old.unlink()
+    for old in SHOTS.glob("FAILED_*.png"):
+        old.unlink()
+
+    remove_old_check_profiles()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=not headed)
+        page = browser.new_page(viewport={"width": 1920, "height": 1080})
+        page.set_default_timeout(30000)
+        shoot = Shooter(page, prefix)
+        try:
+            page.goto(FRONTEND)
+            page.get_by_role("heading", name="ImpactLens").wait_for()
+
+            print("Step: create profile")
+            create_profile(page, TUTORING_PROFILE)
+            shoot("profile_saved")
+
+            print("Step: upload youth_tutoring.csv")
+            upload(page, "youth_tutoring.csv")
+            shoot("dataset_preview_pii_stripped")
+
+            if scenario == "basic":
+                print("Step: ask one question")
+                ask(page, "How many students are in the dataset, and what was the average change "
+                          "from pre-test to post-test score?", shoot, "running_status")
+                shoot("answer")
+            else:
+                run_refinement(page, shoot)
+        except Exception:
+            failed = SHOTS / f"FAILED_{prefix}_after_{shoot.n:02d}.png"
+            page.screenshot(path=str(failed), full_page=True)
+            print(f"FAILED - screenshot saved to {failed.relative_to(ROOT)}")
+            raise
+        finally:
+            browser.close()
+    return shoot.saved
+
+
+def run_refinement(page: Page, shoot: Shooter) -> None:
+    """3-round refinement on youth_tutoring.csv, with screenshots of every version and panel."""
+    print("Step: v1")
+    ask(page, "Write an impact report for our funder.", shoot, "v1_running_status")
+    shoot("v1_report")
+    for panel in ("code", "guidance", "trace"):
+        page.get_by_test_id(f"panel-{panel}").locator("summary").click()
+        page.get_by_test_id(f"panel-{panel}").scroll_into_view_if_needed()
+        shoot(f"v1_{panel}_panel")
+        page.get_by_test_id(f"panel-{panel}").locator("summary").click()
+
+    print("Step: v2")
+    ask(page, "Focus only on students who attended at least 10 sessions.")
+    shoot("v2_report")
+
+    print("Step: v3")
+    ask(page, "Make it shorter and add a chart comparing the four schools.")
+    shoot("v3_report")
+    for panel in ("code", "guidance", "trace"):
+        page.get_by_test_id(f"panel-{panel}").locator("summary").click()
+    shoot("v3_all_panels_open")
+
+    print("Step: view v1 again via its tab")
+    page.get_by_test_id("version-tab").first.click()
+    shoot("v1_reopened_from_tab")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--scenario", choices=["basic", "refinement"], default="refinement")
+    parser.add_argument("--headed", action="store_true", help="show the browser window")
+    args = parser.parse_args()
+
+    started = start_servers()
+    try:
+        shots = run(args.scenario, args.headed)
+        print(f"\nUI check passed: {len(shots)} screenshots in docs/screenshots/")
+    finally:
+        stop_servers(started)
+
+
+if __name__ == "__main__":
+    main()
