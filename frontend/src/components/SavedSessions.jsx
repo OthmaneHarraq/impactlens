@@ -10,6 +10,7 @@ export default function SavedSessions({ sessions, currentId, onOpen }) {
             <button type="button" className={`link-button ${s.id === currentId ? 'current' : ''}`}
                     onClick={() => onOpen(s.id)} disabled={s.id === currentId}>
               {s.dataset_name ?? 'No dataset'}
+              {s.id === currentId && <span className="open-tag">(open)</span>}
             </button>
             <span className="muted small">{new Date(s.created_at).toLocaleString()}</span>
           </li>

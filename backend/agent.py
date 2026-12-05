@@ -191,9 +191,13 @@ class ImpactAgent:
             final = self.build_graph().invoke({"question": question}, config={"recursion_limit": 80})
         finally:
             prompt_log = prompts.log_run(self.job.id, self.prompt_stages,
-                                         {"model": config.GEMINI_MODEL, "question": question,
-                                          "llm_calls": self.budget.used})
-        sources = [question, prompts.format_profile_block(self.profile)] + previous_outputs(self.versions)
+                                         {"configured_model": config.GEMINI_MODEL,
+                                          "models_used": sorted(self.budget.models_used),
+                                          "question": question, "llm_calls": self.budget.used})
+        # Numbers the report may legitimately contain besides tool outputs: the request, the profile,
+        # earlier versions, retrieved guidance, and the rules (e.g. the "fewer than 20" small-group threshold).
+        sources = ([question, prompts.format_profile_block(self.profile), prompts.load_template("system_prompt.md")]
+                   + [g["text"] for g in self.ctx.guidance] + previous_outputs(self.versions))
         return {
             "report": final["report"],
             "request_type": final["request_type"],
