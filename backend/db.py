@@ -43,6 +43,27 @@ def init_db() -> None:
                 created_at  TEXT NOT NULL,
                 updated_at  TEXT NOT NULL
             );
+
+            -- One analysis session = one uploaded dataset + a thread of report versions.
+            CREATE TABLE IF NOT EXISTS sessions (
+                id                TEXT PRIMARY KEY,
+                profile_id        INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+                saved             INTEGER NOT NULL DEFAULT 0,
+                dataset_name      TEXT,
+                stripped_columns  TEXT NOT NULL DEFAULT '{}',
+                created_at        TEXT NOT NULL
+            );
+
+            -- v1, v2, v3 ... of the answer within a session.
+            CREATE TABLE IF NOT EXISTS versions (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id   TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                number       INTEGER NOT NULL,
+                question     TEXT NOT NULL,
+                result       TEXT NOT NULL,     -- JSON: report, code runs, guidance, trace, flags
+                created_at   TEXT NOT NULL,
+                UNIQUE (session_id, number)
+            );
             """
         )
 
@@ -111,3 +132,77 @@ def delete_profile(profile_id: int) -> bool:
     with connect() as conn:
         cur = conn.execute("DELETE FROM profiles WHERE id = ?", (profile_id,))
     return cur.rowcount > 0
+
+
+# --- Sessions -----------------------------------------------------------------
+def _row_to_session(row: sqlite3.Row) -> dict:
+    session = dict(row)
+    session["saved"] = bool(session["saved"])
+    session["stripped_columns"] = json.loads(session["stripped_columns"] or "{}")
+    return session
+
+
+def create_session(session_id: str, profile_id: int) -> dict:
+    with connect() as conn:
+        conn.execute("INSERT INTO sessions (id, profile_id, created_at) VALUES (?, ?, ?)",
+                     (session_id, profile_id, _now()))
+    return get_session(session_id)
+
+
+def get_session(session_id: str) -> dict | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
+    return _row_to_session(row) if row else None
+
+
+def list_sessions(profile_id: int | None = None, saved_only: bool = False) -> list[dict]:
+    query, args = "SELECT * FROM sessions WHERE 1=1", []
+    if profile_id is not None:
+        query, args = query + " AND profile_id = ?", args + [profile_id]
+    if saved_only:
+        query += " AND saved = 1"
+    with connect() as conn:
+        rows = conn.execute(query + " ORDER BY created_at DESC", args).fetchall()
+    return [_row_to_session(r) for r in rows]
+
+
+def set_session_dataset(session_id: str, dataset_name: str, stripped: dict) -> None:
+    with connect() as conn:
+        conn.execute("UPDATE sessions SET dataset_name = ?, stripped_columns = ? WHERE id = ?",
+                     (dataset_name, json.dumps(stripped), session_id))
+
+
+def set_session_saved(session_id: str, saved: bool) -> None:
+    with connect() as conn:
+        conn.execute("UPDATE sessions SET saved = ? WHERE id = ?", (int(saved), session_id))
+
+
+def delete_session(session_id: str) -> None:
+    with connect() as conn:
+        conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+
+
+# --- Versions -----------------------------------------------------------------
+def add_version(session_id: str, question: str, result: dict) -> dict:
+    with connect() as conn:
+        (last,) = conn.execute("SELECT COALESCE(MAX(number), 0) FROM versions WHERE session_id = ?",
+                               (session_id,)).fetchone()
+        conn.execute(
+            "INSERT INTO versions (session_id, number, question, result, created_at) VALUES (?, ?, ?, ?, ?)",
+            (session_id, last + 1, question, json.dumps(result), _now()),
+        )
+    return list_versions(session_id)[-1]
+
+
+def list_versions(session_id: str) -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute("SELECT * FROM versions WHERE session_id = ? ORDER BY number",
+                            (session_id,)).fetchall()
+    return [{**dict(r), "result": json.loads(r["result"])} for r in rows]
+
+
+def delete_versions_after(session_id: str, number: int) -> int:
+    """Roll back: remove every version newer than `number`."""
+    with connect() as conn:
+        cur = conn.execute("DELETE FROM versions WHERE session_id = ? AND number > ?", (session_id, number))
+    return cur.rowcount

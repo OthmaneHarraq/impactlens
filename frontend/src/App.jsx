@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, pollJob } from './api.js'
 import ProfilePanel from './components/ProfilePanel.jsx'
+import DataPanel from './components/DataPanel.jsx'
 import RequestBox from './components/RequestBox.jsx'
 import StatusBanner from './components/StatusBanner.jsx'
 import AnswerView from './components/AnswerView.jsx'
@@ -11,16 +12,46 @@ export default function App() {
   const [health, setHealth] = useState(null)
   const [profiles, setProfiles] = useState([])
   const [selectedId, setSelectedId] = useState(null)
+  const [session, setSession] = useState(null) // {id, saved, ...}
+  const [dataset, setDataset] = useState(null) // upload response: preview, stripped columns
+  const [versions, setVersions] = useState([])
   const [job, setJob] = useState(null) // latest job snapshot while running
-  const [answer, setAnswer] = useState(null)
   const [error, setError] = useState(null)
+  const sessionRef = useRef(null)
 
   const busy = job?.state === 'running'
+  const selectedProfile = profiles.find((p) => p.id === selectedId) ?? null
 
   // On first load: check backend config and auto-load the last used profile.
   useEffect(() => {
     api.health().then(setHealth).catch(() => setHealth({ ok: false, problems: ['Backend is not running on port 8000.'] }))
     refreshProfiles(Number(localStorage.getItem(LAST_PROFILE_KEY)) || null)
+  }, [])
+
+  // Each active profile gets a fresh session. Unsaved sessions are deleted when replaced or when the tab closes.
+  useEffect(() => {
+    if (!selectedId) return
+    let cancelled = false
+    api.createSession(selectedId).then((s) => {
+      if (cancelled) { api.endSession(s.id); return }
+      sessionRef.current = s
+      setSession(s); setDataset(null); setVersions([]); setError(null)
+    })
+    return () => {
+      cancelled = true
+      const old = sessionRef.current
+      if (old && !old.saved) api.endSession(old.id).catch(() => {})
+      sessionRef.current = null
+    }
+  }, [selectedId])
+
+  useEffect(() => {
+    const onUnload = () => {
+      const s = sessionRef.current
+      if (s && !s.saved) api.endSessionOnUnload(s.id)
+    }
+    window.addEventListener('pagehide', onUnload)
+    return () => window.removeEventListener('pagehide', onUnload)
   }, [])
 
   async function refreshProfiles(preferId) {
@@ -39,22 +70,28 @@ export default function App() {
     if (id) localStorage.setItem(LAST_PROFILE_KEY, String(id))
   }
 
-  async function handleAsk(question) {
-    setError(null)
-    setAnswer(null)
-    try {
-      const { job_id } = await api.ask({ profile_id: selectedId, question })
-      const finished = await pollJob(job_id, setJob)
-      if (finished.state === 'done') setAnswer(finished.result)
-      else setError(finished.error)
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setJob((j) => (j?.state === 'running' ? null : j))
-    }
+  function handleUploaded(upload) {
+    setDataset(upload)
+    setVersions([]) // a new dataset starts a new thread
   }
 
-  const selectedProfile = profiles.find((p) => p.id === selectedId) ?? null
+  async function handleAsk(question) {
+    setError(null)
+    try {
+      const { job_id } = await api.ask(session.id, question)
+      const finished = await pollJob(job_id, setJob)
+      if (finished.state === 'done') {
+        setVersions((v) => [...v, finished.result])
+        return true
+      }
+      setError(finished.error)
+    } catch (err) {
+      setError(err.message)
+    }
+    return false
+  }
+
+  const latest = versions[versions.length - 1]
 
   return (
     <div className="app">
@@ -70,20 +107,22 @@ export default function App() {
 
       <div className="layout">
         <aside className="sidebar">
-          <ProfilePanel
-            profiles={profiles}
-            selected={selectedProfile}
-            onSelect={selectProfile}
-            onChanged={refreshProfiles}
-          />
+          <ProfilePanel profiles={profiles} selected={selectedProfile} onSelect={selectProfile}
+                        onChanged={refreshProfiles} />
         </aside>
 
         <main className="main">
-          <RequestBox disabled={busy || !selectedProfile} onSubmit={handleAsk}
-                      hint={!selectedProfile ? 'Save an organization profile first.' : null} />
+          <DataPanel sessionId={session?.id} dataset={dataset} onUploaded={handleUploaded}
+                     disabled={!session || busy} />
+          {latest && <AnswerView version={latest} />}
           {busy && <StatusBanner job={job} />}
-          {error && <div className="error-box">{error}</div>}
-          {answer && <AnswerView result={answer} />}
+          {error && <div className="error-box" data-testid="error">{error}</div>}
+          <RequestBox
+            disabled={busy || !dataset}
+            onSubmit={handleAsk}
+            title={latest ? 'Ask a follow-up' : 'Ask a question'}
+            hint={!selectedProfile ? 'Save an organization profile first.' : !dataset ? 'Upload a dataset first.' : null}
+          />
         </main>
       </div>
     </div>

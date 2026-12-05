@@ -57,13 +57,13 @@ export default function ProfilePanel({ profiles, selected, onSelect, onChanged }
     <form className="panel profile-panel" onSubmit={save}>
       <div className="panel-title">
         <h2>Organization profile</h2>
-        <button type="button" className="link-button" onClick={startNew}>+ New</button>
+        <button type="button" className="link-button" onClick={startNew} data-testid="profile-new">+ New</button>
       </div>
 
       {profiles.length > 1 && (
         <label>
           Active profile
-          <select value={selected?.id ?? ''} onChange={(e) => { setMessage(null); onSelect(Number(e.target.value)) }}>
+          <select data-testid="profile-select" value={selected?.id ?? ''} onChange={(e) => { setMessage(null); onSelect(Number(e.target.value)) }}>
             {isNew && <option value="">(new profile)</option>}
             {profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
@@ -72,24 +72,24 @@ export default function ProfilePanel({ profiles, selected, onSelect, onChanged }
 
       <label>
         Organization name
-        <input required value={form.name} onChange={update('name')} placeholder="Bright Futures Tutoring" />
+        <input required data-testid="profile-name" value={form.name} onChange={update('name')} placeholder="Bright Futures Tutoring" />
       </label>
       <label>
         Mission
-        <textarea rows={3} value={form.mission} onChange={update('mission')}
+        <textarea rows={3} data-testid="profile-mission" value={form.mission} onChange={update('mission')}
                   placeholder="What the organization exists to do" />
       </label>
       <label>
-        Programs <small>(one per line)</small>
-        <textarea rows={3} value={form.programs} onChange={update('programs')} />
+        <span>Programs <small>(one per line)</small></span>
+        <textarea rows={3} data-testid="profile-programs" value={form.programs} onChange={update('programs')} />
       </label>
       <label>
-        Key metrics tracked <small>(one per line)</small>
-        <textarea rows={3} value={form.metrics} onChange={update('metrics')} />
+        <span>Key metrics tracked <small>(one per line)</small></span>
+        <textarea rows={3} data-testid="profile-metrics" value={form.metrics} onChange={update('metrics')} />
       </label>
       <label>
         Report audience
-        <input list="audiences" value={form.audience} onChange={update('audience')} placeholder="e.g. funders" />
+        <input list="audiences" data-testid="profile-audience" value={form.audience} onChange={update('audience')} placeholder="e.g. funders" />
         <datalist id="audiences">
           <option value="Board" /><option value="Funders" /><option value="Staff" /><option value="Community" />
         </datalist>
@@ -97,7 +97,7 @@ export default function ProfilePanel({ profiles, selected, onSelect, onChanged }
       <div className="row">
         <label>
           Tone
-          <select value={form.tone} onChange={update('tone')}>
+          <select data-testid="profile-tone" value={form.tone} onChange={update('tone')}>
             <option value="formal">Formal</option>
             <option value="plain">Plain</option>
             <option value="persuasive">Persuasive</option>
@@ -105,7 +105,7 @@ export default function ProfilePanel({ profiles, selected, onSelect, onChanged }
         </label>
         <label>
           Length
-          <select value={form.length} onChange={update('length')}>
+          <select data-testid="profile-length" value={form.length} onChange={update('length')}>
             <option value="short">Short</option>
             <option value="medium">Medium</option>
             <option value="detailed">Detailed</option>
@@ -114,10 +114,10 @@ export default function ProfilePanel({ profiles, selected, onSelect, onChanged }
       </div>
 
       <div className="row actions">
-        <button type="submit" className="primary">{isNew ? 'Create profile' : 'Save changes'}</button>
+        <button type="submit" className="primary" data-testid="profile-save">{isNew ? 'Create profile' : 'Save changes'}</button>
         {!isNew && <button type="button" className="danger" onClick={remove}>Delete</button>}
       </div>
-      {message && <p className="form-message">{message}</p>}
+      {message && <p className="form-message" data-testid="profile-message">{message}</p>}
     </form>
   )
 }

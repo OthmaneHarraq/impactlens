@@ -1,8 +1,9 @@
 // Thin wrapper around the FastAPI backend. Vite proxies /api to http://127.0.0.1:8000.
 
 async function request(path, options = {}) {
+  const isForm = options.body instanceof FormData
   const res = await fetch(`/api${path}`, {
-    headers: { 'Content-Type': 'application/json' },
+    headers: isForm ? {} : { 'Content-Type': 'application/json' },
     ...options,
   })
   if (!res.ok) {
@@ -18,13 +19,32 @@ async function request(path, options = {}) {
   return res.json()
 }
 
+const post = (path, body) => request(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) })
+
 export const api = {
   health: () => request('/health'),
+
   listProfiles: () => request('/profiles'),
-  createProfile: (profile) => request('/profiles', { method: 'POST', body: JSON.stringify(profile) }),
+  createProfile: (profile) => post('/profiles', profile),
   updateProfile: (id, profile) => request(`/profiles/${id}`, { method: 'PUT', body: JSON.stringify(profile) }),
   deleteProfile: (id) => request(`/profiles/${id}`, { method: 'DELETE' }),
-  ask: (payload) => request('/ask', { method: 'POST', body: JSON.stringify(payload) }),
+
+  createSession: (profileId) => post('/sessions', { profile_id: profileId }),
+  getSession: (id) => request(`/sessions/${id}`),
+  listSavedSessions: (profileId) => request(`/sessions?profile_id=${profileId}`),
+  saveSession: (id) => post(`/sessions/${id}/save`),
+  endSession: (id) => post(`/sessions/${id}/end`),
+  // Used when the tab closes: sendBeacon survives page unload, fetch may not.
+  endSessionOnUnload: (id) => navigator.sendBeacon(`/api/sessions/${id}/end`),
+
+  upload: (sessionId, file, stripPii) => {
+    const form = new FormData()
+    form.append('file', file)
+    form.append('strip_pii', stripPii ? 'true' : 'false')
+    return request(`/sessions/${sessionId}/upload`, { method: 'POST', body: form })
+  },
+  ask: (sessionId, question) => post(`/sessions/${sessionId}/ask`, { question }),
+  rollback: (sessionId, number) => post(`/sessions/${sessionId}/rollback/${number}`),
   getJob: (jobId) => request(`/jobs/${jobId}`),
 }
 
