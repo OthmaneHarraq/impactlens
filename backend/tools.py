@@ -11,7 +11,7 @@ from typing import Callable
 import pandas as pd
 from langchain_core.tools import tool
 
-from backend import datasets, sandbox, sessions
+from backend import datasets, rag, sandbox, sessions
 
 
 @dataclass
@@ -32,7 +32,10 @@ class ToolContext:
     def output_dir(self) -> Path:
         return sessions.files_dir(self.session_id)
 
-    def record(self, tool_name: str, args: dict, result: str, ok: bool, started: float, step: str):
+    def record(self, tool_name: str, args: dict, result: str, ok: bool, started: float, step: str,
+               is_number_source: bool = True):
+        """Add one entry to the agent trace. Tool results also count as sources for the numeric check;
+        LLM steps (plan, verify, write) are traced but are not sources."""
         self.trace.append({
             "order": len(self.trace) + 1,
             "step": step,
@@ -42,7 +45,8 @@ class ToolContext:
             "result_summary": result[:400] + ("..." if len(result) > 400 else ""),
             "seconds": round(time.time() - started, 1),
         })
-        self.tool_outputs.append(result)
+        if is_number_source:
+            self.tool_outputs.append(result)
 
 
 def profile_dataset_impl(ctx: ToolContext, step: str = "inspect") -> str:
@@ -61,7 +65,8 @@ def run_python_impl(ctx: ToolContext, code: str, step: str = "analyze") -> str:
     started = time.time()
     ctx.on_status("Running analysis code in the sandbox...")
     run = sandbox.run_code(code, ctx.data_file, ctx.output_dir, save_figures=False)
-    text = run.as_text()
+    # Output may contain cell values (e.g. free-text comments): mark it as untrusted data.
+    text = f"<data>\n{run.as_text()}\n</data>"
     if "plt." in code and not run.files:
         text += "\n\nNote: run_python does not save figures. Use make_chart to create a chart."
     ctx.code_runs.append({"tool": "run_python", "code": code, "output": run.stdout,
@@ -94,6 +99,18 @@ def make_chart_impl(ctx: ToolContext, code: str, title: str, step: str = "analyz
     return text
 
 
+def search_guidance_impl(ctx: ToolContext, query: str, step: str = "analyze") -> str:
+    started = time.time()
+    ctx.on_status("Searching guidance documents...")
+    hits = rag.search(query, k=3)
+    for hit in hits:  # keep each chunk once, in the order it was first retrieved
+        if not any(g["source"] == hit["source"] and g["text"] == hit["text"] for g in ctx.guidance):
+            ctx.guidance.append({**hit, "query": query})
+    text = "\n\n".join(f"[{h['source']}] {h['text']}" for h in hits) or "No guidance found."
+    ctx.record("search_guidance", {"query": query}, text, bool(hits), started, step)
+    return text
+
+
 def make_tools(ctx: ToolContext) -> list:
     """LangChain tool objects bound to this request's context. Docstrings are what the LLM reads."""
 
@@ -118,4 +135,11 @@ def make_tools(ctx: ToolContext) -> list:
         Returns the markdown image link to embed in the report."""
         return make_chart_impl(ctx, code, title)
 
-    return [profile_dataset, run_python, make_chart]
+    @tool
+    def search_guidance(query: str) -> str:
+        """Search the nonprofit reporting guidance documents (outputs vs outcomes, small samples,
+        pre/post comparisons, privacy, chart choice, writing for funders or boards, limitations).
+        Returns the 3 most relevant passages with their source file."""
+        return search_guidance_impl(ctx, query)
+
+    return [profile_dataset, run_python, make_chart, search_guidance]

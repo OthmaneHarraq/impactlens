@@ -25,6 +25,10 @@ class LLMBudgetExceeded(Exception):
     """Raised when a request tries to make more LLM calls than allowed."""
 
 
+class DailyQuotaExhausted(Exception):
+    """The model's free-tier requests-per-day limit is used up: retrying today won't help."""
+
+
 class LLMCallBudget:
     """Counts LLM calls for one user request."""
 
@@ -100,6 +104,11 @@ def invoke(messages, budget: LLMCallBudget, on_status: StatusCallback | None = N
         try:
             return model.invoke(messages)
         except Exception as err:  # noqa: BLE001 - we re-raise anything that isn't temporary
+            if "PerDay" in str(err):
+                raise DailyQuotaExhausted(
+                    f"The free-tier daily request limit for {config.GEMINI_MODEL} is used up. "
+                    "Set GEMINI_MODEL in .env to another model and restart the backend, or try again tomorrow."
+                ) from err
             rate_limited = _is_rate_limit(err)
             if not (rate_limited or _is_temporary_outage(err)) or attempt == config.LLM_MAX_RETRIES:
                 raise
