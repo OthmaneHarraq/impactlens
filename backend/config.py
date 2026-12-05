@@ -31,6 +31,9 @@ for _d in (RUNTIME_DIR, SESSIONS_DIR, PROMPT_LOG_DIR):
 # --- LLM settings ---------------------------------------------------------
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY", "").strip()
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "").strip()
+# Free-tier keys get a small daily request limit per model. When one model's daily limit
+# is used up, the agent switches to the next model in this comma-separated list.
+GEMINI_FALLBACK_MODELS = [m.strip() for m in os.getenv("GEMINI_FALLBACK_MODELS", "").split(",") if m.strip()]
 LLM_MIN_DELAY_SECONDS = float(os.getenv("LLM_MIN_DELAY_SECONDS", "4"))
 MAX_LLM_CALLS_PER_REQUEST = int(os.getenv("MAX_LLM_CALLS_PER_REQUEST", "12"))
 LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "5"))

@@ -209,8 +209,25 @@ def run_code(code: str, data_file: Path | None, output_dir: Path, save_figures: 
         shutil.rmtree(workdir, ignore_errors=True)
 
 
+PRELUDE_LINES = PRELUDE.count("\n")
+
+
 def _clean_traceback(stderr: str) -> str:
-    """Keep the useful tail of a traceback and hide the prelude's line offsets."""
-    lines = [ln for ln in stderr.strip().splitlines() if "Warning" not in ln or "Error" in ln]
-    return "\n".join(lines[-8:])
+    """Keep the useful tail of a traceback, hide the temp path, and give line numbers in the user's code."""
+    def relabel(match):
+        return f"line {int(match.group(1)) - PRELUDE_LINES} of the analysis code"
+
+    text = re.sub(r'File "[^"]*_run\.py", line (\d+)', relabel, stderr.strip())
+    lines = [ln for ln in text.splitlines() if ln.strip() and ("Warning" not in ln or "Error" in ln)]
+    if not lines:
+        return ""
+    # Keep the frames in the analysis code (and the code line below each), drop library frames.
+    keep = []
+    for i, line in enumerate(lines):
+        if "of the analysis code" in line:
+            keep.append(line.strip())
+            if i + 1 < len(lines) and not lines[i + 1].lstrip().startswith("File "):
+                keep.append(lines[i + 1].rstrip())
+    error_line = lines[-1].strip()
+    return "\n".join(keep + [error_line]) if keep else "\n".join(lines[-6:])
 

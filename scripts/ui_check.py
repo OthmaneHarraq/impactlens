@@ -90,11 +90,15 @@ class Shooter:
     def __init__(self, page: Page, prefix: str):
         self.page, self.prefix, self.n, self.saved = page, prefix, 0, []
 
-    def __call__(self, name: str) -> Path:
+    def __call__(self, name: str, element=None) -> Path:
+        """Full-page screenshot, or just `element` (a locator) when given."""
         self.n += 1
         path = SHOTS / f"{self.prefix}_{self.n:02d}_{name}.png"
         self.page.wait_for_timeout(400)  # let images and layout settle
-        self.page.screenshot(path=str(path), full_page=True)
+        if element is not None:
+            element.screenshot(path=str(path))
+        else:
+            self.page.screenshot(path=str(path), full_page=True)
         self.saved.append(path)
         print(f"  screenshot: {path.relative_to(ROOT)}")
         return path
@@ -180,29 +184,49 @@ def run(scenario: str, headed: bool) -> list[Path]:
 
 def run_refinement(page: Page, shoot: Shooter) -> None:
     """3-round refinement on youth_tutoring.csv, with screenshots of every version and panel."""
+    def expect_versions(n: int) -> None:
+        count = page.get_by_test_id("version-tab").count()
+        if count != n:
+            raise AssertionError(f"expected {n} version tabs, found {count}")
+
     print("Step: v1")
     ask(page, "Write an impact report for our funder.", shoot, "v1_running_status")
+    expect_versions(1)
     shoot("v1_report")
     for panel in ("code", "guidance", "trace"):
-        page.get_by_test_id(f"panel-{panel}").locator("summary").click()
-        page.get_by_test_id(f"panel-{panel}").scroll_into_view_if_needed()
-        shoot(f"v1_{panel}_panel")
-        page.get_by_test_id(f"panel-{panel}").locator("summary").click()
+        locator = page.get_by_test_id(f"panel-{panel}")
+        locator.locator("summary").click()
+        locator.scroll_into_view_if_needed()
+        shoot(f"v1_{panel}_panel", element=locator)
+        locator.locator("summary").click()
 
     print("Step: v2")
     ask(page, "Focus only on students who attended at least 10 sessions.")
+    expect_versions(2)
     shoot("v2_report")
 
     print("Step: v3")
     ask(page, "Make it shorter and add a chart comparing the four schools.")
+    expect_versions(3)
     shoot("v3_report")
-    for panel in ("code", "guidance", "trace"):
-        page.get_by_test_id(f"panel-{panel}").locator("summary").click()
-    shoot("v3_all_panels_open")
+    for panel in ("code", "trace"):
+        locator = page.get_by_test_id(f"panel-{panel}")
+        locator.locator("summary").click()
+        locator.scroll_into_view_if_needed()
+        shoot(f"v3_{panel}_panel", element=locator)
+        locator.locator("summary").click()
 
     print("Step: view v1 again via its tab")
     page.get_by_test_id("version-tab").first.click()
+    page.get_by_test_id("rollback").wait_for()
     shoot("v1_reopened_from_tab")
+
+    print("Step: roll back to v1")
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.get_by_test_id("rollback").click()
+    page.wait_for_function("document.querySelectorAll('[data-testid=version-tab]').length === 1")
+    expect_versions(1)
+    shoot("after_rollback_to_v1")
 
 
 def main():

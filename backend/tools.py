@@ -125,13 +125,15 @@ def make_tools(ctx: ToolContext) -> list:
         """Run Python analysis code on the uploaded dataset and return what it printed.
         A pandas DataFrame `df` is already loaded from data.csv; pd, np and plt are imported.
         Allowed imports: pandas, numpy, matplotlib, math, statistics, datetime, collections.
+        Each call runs in a fresh process: variables from earlier calls do not exist.
         Always print() every number you will mention. Every number in the final answer must come from here."""
         return run_python_impl(ctx, code)
 
     @tool
     def make_chart(code: str, title: str) -> str:
         """Create ONE chart with matplotlib (plt or df.plot) and save it as a PNG.
-        `df`, pd, np and plt are ready. Set a clear title and axis labels; do not call plt.show() or savefig.
+        `df`, pd, np and plt are ready (fresh process: repeat any cleaning you need). Set a clear title and
+        axis labels; use horizontal bars (barh) when category labels are long; do not call plt.show() or savefig.
         Returns the markdown image link to embed in the report."""
         return make_chart_impl(ctx, code, title)
 

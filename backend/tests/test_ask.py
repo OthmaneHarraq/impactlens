@@ -103,14 +103,33 @@ def test_rate_limit_is_retried_with_status(client, session_with_data, fake_llm, 
     assert any("Rate limited" in line for line in job["log"])
 
 
-def test_daily_quota_fails_fast_with_clear_message(client, session_with_data, fake_llm):
-    fake_llm.responder = lambda m, t: RuntimeError(
-        "429 RESOURCE_EXHAUSTED quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier")
+DAILY_LIMIT = RuntimeError("429 RESOURCE_EXHAUSTED quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier")
+
+
+def test_daily_limit_switches_to_fallback_model(client, session_with_data, fake_llm, monkeypatch):
+    monkeypatch.setattr(config, "GEMINI_MODEL", "primary-model")
+    monkeypatch.setattr(config, "GEMINI_FALLBACK_MODELS", ["backup-model"])
+    normal = fake_llm.responder
+    fake_llm.responder = lambda m, t: DAILY_LIMIT if fake_llm.current_model == "primary-model" else normal(m, t)
+    _script_simple_analysis(fake_llm)
+    job = wait_for_job(client, client.post(f"/api/sessions/{session_with_data['id']}/ask",
+                                           json={"question": "x"}).json()["job_id"])
+    assert job["state"] == "done", job["error"]
+    assert any("switching to backup-model" in line for line in job["log"])
+    assert job["result"]["result"]["models_used"] == ["backup-model"]
+    # the exhausted model is skipped for the rest of the day: one failed call, not one per step
+    assert sum(1 for c in fake_llm.calls if c["model"] == "primary-model") == 1
+    assert client.get("/api/health").json()["model"] == "backup-model"
+
+
+def test_all_models_exhausted_fails_fast_with_clear_message(client, session_with_data, fake_llm, monkeypatch):
+    monkeypatch.setattr(config, "GEMINI_FALLBACK_MODELS", ["backup-model"])
+    fake_llm.responder = lambda m, t: DAILY_LIMIT
     job = wait_for_job(client, client.post(f"/api/sessions/{session_with_data['id']}/ask",
                                            json={"question": "x"}).json()["job_id"], timeout=10)
     assert job["state"] == "error"
-    assert "daily request limit" in job["error"] and "GEMINI_MODEL" in job["error"]
-    assert len(fake_llm.calls) == 1  # no pointless retries
+    assert "every configured model" in job["error"] and "GEMINI_FALLBACK_MODELS" in job["error"]
+    assert len(fake_llm.calls) == 2  # one try per model, no pointless retries
 
 
 def test_budget_caps_llm_calls_but_still_writes(client, session_with_data, fake_llm, monkeypatch):

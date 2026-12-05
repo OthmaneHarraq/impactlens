@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { api } from '../api.js'
 
 // Upload a CSV/XLSX, optionally strip personal columns, and preview the first rows.
-export default function DataPanel({ sessionId, dataset, onUploaded, disabled }) {
+export default function DataPanel({ sessionId, dataset, onUploaded, disabled, hasVersions }) {
   const [file, setFile] = useState(null)
   const [stripPii, setStripPii] = useState(true)
   const [uploading, setUploading] = useState(false)
@@ -11,6 +11,7 @@ export default function DataPanel({ sessionId, dataset, onUploaded, disabled }) 
 
   async function upload(chosen, strip) {
     if (!chosen || !sessionId) return
+    if (hasVersions && !window.confirm('Replacing the data starts a new thread (current versions are cleared). Continue?')) return
     setUploading(true)
     setError(null)
     try {
@@ -24,6 +25,7 @@ export default function DataPanel({ sessionId, dataset, onUploaded, disabled }) 
 
   function chooseFile(e) {
     const chosen = e.target.files?.[0]
+    e.target.value = '' // allow choosing the same file again later
     setFile(chosen ?? null)
     upload(chosen, stripPii)
   }

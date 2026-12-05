@@ -1,9 +1,11 @@
-"""Gemini access with three safety nets for the free tier:
+"""Gemini access with four safety nets for the free tier:
 
 1. A minimum delay between any two LLM calls (LLM_MIN_DELAY_SECONDS).
-2. Retry with exponential backoff when Gemini answers 429 / RESOURCE_EXHAUSTED.
+2. Retry with exponential backoff when Gemini answers 429 / 503 (rate limited / overloaded).
 3. A per-request call budget (MAX_LLM_CALLS_PER_REQUEST) so an agent loop
    can never burn through the daily quota.
+4. Daily-limit fallback: free-tier keys get ~20 requests per model per day, so when
+   GEMINI_MODEL runs out we switch to the next model in GEMINI_FALLBACK_MODELS.
 
 Every wait is reported through an `on_status` callback so the UI can show
 "Rate limited, retrying in 8s..." instead of looking frozen.
@@ -12,6 +14,7 @@ import random
 import re
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from langchain_google_genai import ChatGoogleGenerativeAI
@@ -35,6 +38,7 @@ class LLMCallBudget:
     def __init__(self, max_calls: int | None = None):
         self.max_calls = max_calls or config.MAX_LLM_CALLS_PER_REQUEST
         self.used = 0
+        self.models_used: set[str] = set()
 
     @property
     def remaining(self) -> int:
@@ -83,9 +87,9 @@ def _suggested_delay(err: Exception) -> float | None:
     return float(match.group(1)) if match else None
 
 
-def get_chat_model(tools: list | None = None):
+def get_chat_model(tools: list | None = None, model_name: str | None = None):
     model = ChatGoogleGenerativeAI(
-        model=config.GEMINI_MODEL,
+        model=model_name or config.GEMINI_MODEL,
         google_api_key=config.GOOGLE_API_KEY,
         # No temperature: current Gemini models use fixed sampling defaults.
         max_retries=0,  # we do our own retry logic so we can report status to the UI
@@ -93,22 +97,54 @@ def get_chat_model(tools: list | None = None):
     return model.bind_tools(tools) if tools else model
 
 
+# --- Daily-limit fallback ----------------------------------------------------
+# Free-tier daily limits reset at midnight Pacific time; we remember which models
+# ran out "today" (UTC-8) and skip them until the date changes.
+_exhausted: dict[str, object] = {}
+
+
+def _quota_day():
+    return datetime.now(timezone(timedelta(hours=-8))).date()
+
+
+def model_chain() -> list[str]:
+    return [config.GEMINI_MODEL] + [m for m in config.GEMINI_FALLBACK_MODELS if m != config.GEMINI_MODEL]
+
+
+def active_model() -> str | None:
+    """The first model in the chain whose daily limit isn't used up."""
+    today = _quota_day()
+    return next((m for m in model_chain() if _exhausted.get(m) != today), None)
+
+
+def _mark_exhausted(model_name: str) -> None:
+    _exhausted[model_name] = _quota_day()
+
+
 def invoke(messages, budget: LLMCallBudget, on_status: StatusCallback | None = None, tools: list | None = None):
-    """Call Gemini once (with retries on 429). Returns the LangChain AIMessage."""
+    """Call Gemini once (with retries on 429/503 and daily-limit fallback). Returns the AIMessage."""
     on_status = on_status or (lambda _msg: None)
     budget.consume()
-    model = get_chat_model(tools)
 
-    for attempt in range(config.LLM_MAX_RETRIES + 1):
+    attempt = 0
+    while True:
+        model_name = active_model()
+        if model_name is None:
+            raise DailyQuotaExhausted(
+                f"The free-tier daily request limit is used up for every configured model "
+                f"({', '.join(model_chain())}). Add another model to GEMINI_FALLBACK_MODELS in .env, "
+                "enable billing on the API key, or try again tomorrow.")
         _wait_for_slot(on_status)
         try:
-            return model.invoke(messages)
+            reply = get_chat_model(tools, model_name).invoke(messages)
+            budget.models_used.add(model_name)
+            return reply
         except Exception as err:  # noqa: BLE001 - we re-raise anything that isn't temporary
             if "PerDay" in str(err):
-                raise DailyQuotaExhausted(
-                    f"The free-tier daily request limit for {config.GEMINI_MODEL} is used up. "
-                    "Set GEMINI_MODEL in .env to another model and restart the backend, or try again tomorrow."
-                ) from err
+                _mark_exhausted(model_name)
+                if active_model():
+                    on_status(f"Daily free-tier limit reached for {model_name}; switching to {active_model()}...")
+                continue  # does not count as a retry
             rate_limited = _is_rate_limit(err)
             if not (rate_limited or _is_temporary_outage(err)) or attempt == config.LLM_MAX_RETRIES:
                 raise
@@ -120,7 +156,7 @@ def invoke(messages, budget: LLMCallBudget, on_status: StatusCallback | None = N
                 f"(attempt {attempt + 2} of {config.LLM_MAX_RETRIES + 1})..."
             )
             time.sleep(delay)
-    raise RuntimeError("unreachable")
+            attempt += 1
 
 
 def text_of(message) -> str:

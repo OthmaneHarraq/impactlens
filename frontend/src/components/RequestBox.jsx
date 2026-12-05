@@ -3,7 +3,7 @@ import { useState } from 'react'
 // Rough token estimate: about 4 characters per token for English text.
 const estimateTokens = (text) => Math.ceil(text.length / 4)
 
-export default function RequestBox({ disabled, onSubmit, hint, title = 'Ask a question' }) {
+export default function RequestBox({ disabled, onSubmit, hint, title = 'Ask a question', placeholder }) {
   const [question, setQuestion] = useState('')
   const canSubmit = !disabled && question.trim().length > 0
 
@@ -23,7 +23,7 @@ export default function RequestBox({ disabled, onSubmit, hint, title = 'Ask a qu
         value={question}
         onChange={(e) => setQuestion(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && e.ctrlKey) submit(e) }}
-        placeholder="e.g. Write a one-page impact report for our funders about this year's tutoring program."
+        placeholder={placeholder}
       />
       <div className="request-footer">
         <span className="counter">

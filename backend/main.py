@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 import pandas as pd
 
-from backend import agent, config, datasets, db, jobs, sessions
+from backend import agent, config, datasets, db, jobs, llm, sessions
 from backend.pii import find_pii_columns
 
 
@@ -64,7 +64,8 @@ def _require_session(session_id: str) -> dict:
 # --- Health --------------------------------------------------------------------
 @app.get("/api/health")
 def health():
-    return {"ok": not config.config_problems(), "model": config.GEMINI_MODEL,
+    return {"ok": not config.config_problems(), "model": llm.active_model() or config.GEMINI_MODEL,
+            "model_chain": llm.model_chain(),
             "problems": config.config_problems()}
 
 

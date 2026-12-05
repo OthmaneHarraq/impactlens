@@ -206,6 +206,7 @@ class ImpactAgent:
             "verify_issues": final.get("verify_issues", []),
             "retries": final.get("retries", 0),
             "llm_calls": self.budget.used,
+            "models_used": sorted(self.budget.models_used),
             "seconds": round(time.time() - started, 1),
             "prompt_log": prompt_log,
         }
@@ -268,11 +269,13 @@ def find_issues(ctx: ToolContext, state: AgentState) -> list[str]:
 
 
 def finalize_report(report: str, charts: list[dict]) -> str:
-    """Remove code fences around the whole answer and make sure every chart is embedded."""
+    """Remove code fences around the whole answer, strip LaTeX math, and make sure every chart is embedded."""
     report = report.strip()
     fenced = re.match(r"^```(?:markdown|md)?\s*\n(.*)\n```$", report, re.S)
     if fenced:
         report = fenced.group(1).strip()
+    # $n=80$ -> n=80 (inline math starting with a letter; currency like "$500" starts with a digit)
+    report = re.sub(r"\$([A-Za-z\\][^$\n]{0,40})\$", lambda m: m.group(1).replace("\\", ""), report)
     missing = [c for c in charts if c["url"] not in report]
     if missing:
         images = "\n\n".join(f"![{c['title']}]({c['url']})" for c in missing)
