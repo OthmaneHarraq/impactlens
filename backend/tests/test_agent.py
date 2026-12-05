@@ -64,6 +64,14 @@ def test_numbers_not_in_tool_output_are_flagged(client, session_with_data, fake_
     assert result["flagged_numbers"] == ["4,250"]
 
 
+def test_rule_thresholds_are_not_flagged(client, session_with_data, fake_llm):
+    """The 'fewer than 20' small-group caution comes from the system prompt rules, not the data."""
+    fake_llm.queue = [tool_call("run_python", code="print(len(df))"), AIMessage(content="300")]
+    fake_llm.report = "We served 300 students. Some schools have fewer than 20 students, so be careful."
+    result = _ask(client, session_with_data["id"])
+    assert result["flagged_numbers"] == []
+
+
 # --- pure helpers -----------------------------------------------------------------------
 def test_parse_plan_reads_json_and_falls_back():
     good = agent.parse_plan('```json\n{"request_type": "report", "guidance_query": "funders", "plan": ["a"]}\n```',

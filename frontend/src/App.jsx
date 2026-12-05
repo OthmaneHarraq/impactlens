@@ -172,7 +172,7 @@ export default function App() {
             onSubmit={handleAsk}
             title={latest ? `Ask a follow-up (refines v${latest.number})` : 'Ask a question'}
             placeholder={latest
-              ? 'e.g. Focus only on students who attended at least 10 sessions.'
+              ? 'e.g. Make it shorter, focus on one group, or add a chart comparing sites.'
               : 'e.g. Write an impact report for our funder.'}
             hint={!selectedProfile ? 'Save an organization profile first.' : !dataset ? 'Upload a dataset first.' : null}
           />

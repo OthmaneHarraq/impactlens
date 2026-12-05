@@ -99,7 +99,9 @@ label.checkbox { flex-direction: row; align-items: center; gap: 0.4rem; margin: 
 .saved-sessions { margin-top: 1rem; }
 .saved-sessions ul { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0.4rem; }
 .saved-sessions li { display: flex; flex-direction: column; }
-.saved-sessions .link-button.current { color: var(--muted); cursor: default; }
+.saved-sessions .link-button { align-self: flex-start; text-align: left; }
+.saved-sessions .link-button.current:disabled { color: var(--text); opacity: 1; cursor: default; }
+.saved-sessions .open-tag { font-weight: 400; color: var(--muted); font-size: 0.75rem; margin-left: 0.4rem; }
 .small { font-size: 0.75rem; }
 .muted { color: var(--muted); }
 
