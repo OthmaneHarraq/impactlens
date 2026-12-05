@@ -186,7 +186,7 @@ def ask(session_id: str, body: AskIn):
         raise HTTPException(400, "Upload a dataset first.")
 
     def work(job: jobs.Job) -> dict:
-        result = agent.run_agent(session, profile, body.question, job)
+        result = agent.run_agent(session, profile, db.list_versions(session_id), body.question, job)
         return db.add_version(session_id, body.question, result)
 
     return {"job_id": jobs.start(work)}

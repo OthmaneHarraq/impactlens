@@ -1,4 +1,5 @@
 """Shared fixtures. Tests use a throw-away runtime folder, so they never touch your real data."""
+import json
 import os
 import sys
 import tempfile
@@ -86,14 +87,39 @@ class FakeModel:
 
 
 class FakeLLM:
+    """Scripted Gemini. It recognises the agent's three kinds of call by their prompt:
+    - plan call      -> returns `self.plan` as JSON
+    - analysis calls -> pops the next item from `self.queue` (tool calls, then a short note)
+    - write call     -> returns `self.report` (string or callable(messages) -> string)
+    Any queue item may be an Exception (raised) or a callable(messages, tools) -> AIMessage.
+    """
+
     def __init__(self):
         self.calls = []
         self.queue = []
-        self.responder = self._from_queue
+        self.plan = {"request_type": "answer", "guidance_query": "pre post comparison",
+                     "plan": ["count students", "compute score change"]}
+        self.report = "There are 300 students."
+        self.responder = self._by_stage
 
-    def _from_queue(self, messages, tools):
+    @staticmethod
+    def stage(messages) -> str:
+        human = [m for m in messages if m.type == "human"]
+        first_human = human[0].content if human else ""
+        if "You are planning a data analysis" in first_human:
+            return "plan"
+        if "The analysis is finished" in first_human:
+            return "write"
+        return "analyze"
+
+    def _by_stage(self, messages, tools):
+        stage = self.stage(messages)
+        if stage == "plan":
+            return AIMessage(content=json.dumps(self.plan))
+        if stage == "write":
+            return AIMessage(content=self.report(messages) if callable(self.report) else self.report)
         if not self.queue:
-            return AIMessage(content="(fake LLM: queue empty)")
+            return AIMessage(content="Done.")
         item = self.queue.pop(0)
         return item(messages, tools) if callable(item) else item
 
