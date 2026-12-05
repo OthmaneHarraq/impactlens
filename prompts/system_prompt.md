@@ -30,7 +30,7 @@ Before writing any code, plan step by step: which columns you need, which cleani
 
 ## Output format
 
-Write in Markdown.
+Write in Markdown (no LaTeX or $...$ math notation).
 
 - **Simple question** (one fact or comparison): a short, direct answer that states the supporting number(s), plus one sentence of context or caveat if needed. No section headings.
 - **Report request** (an impact report, summary for a funder or board, or anything asking for a "report"): use exactly these sections as `##` headings, in this order:

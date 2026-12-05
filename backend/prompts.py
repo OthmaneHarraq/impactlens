@@ -71,14 +71,16 @@ def format_previous_turns(versions: list[dict]) -> str:
     if not versions:
         return "(none: this is the first request in the session)"
     blocks = []
+    latest = versions[-1]["number"]
     for v in versions[-MAX_PREVIOUS_TURNS:]:
         result = v["result"]
+        label = " (LATEST: the next answer refines this version and keeps its filters)" if v["number"] == latest else ""
         runs = [r for r in result.get("code_runs", []) if r.get("ok")][-4:]
         code = "\n\n".join(
             f"```python\n{r['code']}\n```\nOutput:\n<data>\n{(r.get('output') or '')[:1200]}\n</data>" for r in runs
         ) or "(no successful code)"
         blocks.append(
-            f"### v{v['number']}\nRequest: {v['question']}\n\nCode that ran:\n{code}\n\n"
+            f"### v{v['number']}{label}\nRequest: {v['question']}\n\nCode that ran:\n{code}\n\n"
             f"Report shown to the user:\n{result.get('report', '')[:3500]}"
         )
     return "\n\n".join(blocks)

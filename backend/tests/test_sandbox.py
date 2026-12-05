@@ -68,8 +68,10 @@ def test_long_output_is_truncated(out):
 
 
 def test_errors_are_reported_not_raised(out):
-    r = sandbox.run_code("print(df['no_such_column'])", DATA, out)
+    r = sandbox.run_code("x = 1\nprint(df['no_such_column'])", DATA, out)
     assert not r.ok and "KeyError" in r.error
+    assert "line 2 of the analysis code" in r.error   # line number in the LLM's own code
+    assert "impactlens_run_" not in r.error           # temp path hidden
 
 
 def test_child_environment_has_no_secrets(tmp_path, monkeypatch):

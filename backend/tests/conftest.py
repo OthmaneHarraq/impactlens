@@ -75,11 +75,13 @@ def tool_call(name: str, call_id: str = "call", **args) -> AIMessage:
 class FakeModel:
     """Stands in for ChatGoogleGenerativeAI. `responder(messages, tools)` decides each reply."""
 
-    def __init__(self, fake, tools):
-        self.fake, self.tools = fake, tools
+    def __init__(self, fake, tools, model_name=None):
+        self.fake, self.tools, self.model_name = fake, tools, model_name
 
     def invoke(self, messages):
-        self.fake.calls.append({"messages": list(messages), "tools": [t.name for t in self.tools or []]})
+        self.fake.current_model = self.model_name
+        self.fake.calls.append({"messages": list(messages), "tools": [t.name for t in self.tools or []],
+                                "model": self.model_name})
         reply = self.fake.responder(messages, self.tools)
         if isinstance(reply, Exception):
             raise reply
@@ -127,7 +129,8 @@ class FakeLLM:
 @pytest.fixture()
 def fake_llm(monkeypatch):
     fake = FakeLLM()
-    monkeypatch.setattr(llm, "get_chat_model", lambda tools=None: FakeModel(fake, tools))
+    monkeypatch.setattr(llm, "get_chat_model", lambda tools=None, model_name=None: FakeModel(fake, tools, model_name))
+    monkeypatch.setattr(llm, "_exhausted", {})  # no model is out of quota at the start of a test
     monkeypatch.setattr(config, "LLM_MIN_DELAY_SECONDS", 0)
     if not config.GOOGLE_API_KEY:
         monkeypatch.setattr(config, "GOOGLE_API_KEY", "test-key")

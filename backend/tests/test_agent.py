@@ -80,3 +80,8 @@ def test_finalize_report_strips_fences_and_embeds_charts():
     assert out.startswith("## Summary")
     assert "![By school](/api/sessions/abc/files/x.png)" in out
     assert out.index("## Charts") < out.index("![By school]")
+
+
+def test_finalize_report_removes_latex_but_keeps_currency():
+    out = agent.finalize_report("Students ($n=80$, $r=0.654$) cost $500 and $1,200.", [])
+    assert out == "Students (n=80, r=0.654) cost $500 and $1,200."
