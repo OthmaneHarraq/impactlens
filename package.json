@@ -1,0 +1,16 @@
+{
+  "name": "impactlens",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ImpactLens: an AI data analyst for small nonprofits (CIS 4626 final project)",
+  "author": "Othmane Harraq",
+  "scripts": {
+    "setup": "npm run setup:backend && npm run setup:frontend",
+    "setup:backend": "python -m venv .venv && .venv\\Scripts\\python -m pip install --upgrade pip && .venv\\Scripts\\python -m pip install -r requirements.txt",
+    "setup:frontend": "npm --prefix frontend install",
+    "dev:backend": ".venv\\Scripts\\python -m uvicorn backend.main:app --reload --reload-dir backend --port 8000",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "ingest": ".venv\\Scripts\\python scripts\\ingest_rag.py",
+    "eval": ".venv\\Scripts\\python scripts\\run_eval.py"
+  }
+}
