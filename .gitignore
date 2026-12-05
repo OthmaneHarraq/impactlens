@@ -1,0 +1,28 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node
+node_modules/
+frontend/dist/
+
+# Runtime data (SQLite DB, uploaded files, charts, Chroma index)
+runtime/
+
+# Prompt logs are generated per run; keep the folder but not the noise
+docs/prompt_logs/*.json
+!docs/prompt_logs/.gitkeep
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
