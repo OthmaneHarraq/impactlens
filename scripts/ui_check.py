@@ -157,6 +157,10 @@ def run(scenario: str, headed: bool) -> list[Path]:
             page.goto(FRONTEND)
             page.get_by_role("heading", name="ImpactLens").wait_for()
 
+            if scenario == "demo":
+                run_demo(page, shoot)
+                return shoot.saved
+
             print("Step: create profile")
             create_profile(page, TUTORING_PROFILE)
             shoot("profile_saved")
@@ -180,6 +184,57 @@ def run(scenario: str, headed: bool) -> list[Path]:
         finally:
             browser.close()
     return shoot.saved
+
+
+DEMO_PROFILE = {**TUTORING_PROFILE, "name": "Bright Futures Tutoring"}
+DEMO_QUESTIONS = ["Write an impact report for our funder.",
+                  "Focus only on students who attended at least 10 sessions.",
+                  "Make it shorter and add a chart comparing the four schools."]
+
+
+def run_demo(page: Page, shoot: Shooter) -> None:
+    """Rehearse the recorded demo: load (or create once) the real demo profile, run the three rounds,
+    time each one, and save the session so it can be reopened as a backup. No rollback."""
+    existing = [p for p in api("GET", "/profiles") if p["name"] == DEMO_PROFILE["name"]]
+    if existing:
+        print(f"Step: load profile '{DEMO_PROFILE['name']}'")
+        page.get_by_test_id("profile-select").select_option(label=DEMO_PROFILE["name"])
+    else:
+        print(f"Step: create profile '{DEMO_PROFILE['name']}' (first rehearsal)")
+        create_profile(page, DEMO_PROFILE)
+    page.wait_for_function(
+        f"document.querySelector('[data-testid=profile-name]')?.value === {json.dumps(DEMO_PROFILE['name'])}")
+    shoot("profile_loaded")
+
+    print("Step: upload youth_tutoring.csv with name/contact stripping")
+    if not page.get_by_test_id("strip-pii").is_checked():
+        raise AssertionError("'Strip names and contact columns' should be checked by default")
+    upload(page, "youth_tutoring.csv")
+    notice = page.get_by_text("Removed before analysis")
+    notice.wait_for()
+    if "student_name" not in notice.inner_text() or "parent_email" not in notice.inner_text():
+        raise AssertionError(f"unexpected stripping notice: {notice.inner_text()}")
+    shoot("dataset_pii_stripped")
+
+    timings = []
+    for i, question in enumerate(DEMO_QUESTIONS, start=1):
+        print(f"Step: v{i}: {question}")
+        started = time.time()
+        ask(page, question)
+        timings.append(time.time() - started)
+        if page.get_by_test_id("version-tab").count() != i:
+            raise AssertionError(f"expected {i} version tabs")
+        flagged = page.get_by_test_id("flagged-numbers")
+        note = f", flagged numbers: {flagged.inner_text()[:120]}" if flagged.count() else ""
+        print(f"  v{i} done in {timings[-1]:.0f}s{note}")
+        shoot(f"v{i}_report")
+
+    print("Step: save the session as a backup")
+    page.get_by_test_id("save-session").click()
+    page.get_by_test_id("saved-pill").wait_for()
+    shoot("session_saved")
+    print("\nTime per round: " + ", ".join(f"v{i} {t:.0f}s" for i, t in enumerate(timings, 1))
+          + f" (total {sum(timings):.0f}s)")
 
 
 def run_refinement(page: Page, shoot: Shooter) -> None:
@@ -231,7 +286,9 @@ def run_refinement(page: Page, shoot: Shooter) -> None:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--scenario", choices=["basic", "refinement"], default="refinement")
+    parser.add_argument("--scenario", choices=["basic", "refinement", "demo"], default="refinement",
+                        help="demo: the recorded demo flow on the real 'Bright Futures Tutoring' profile; "
+                             "saves the session as a backup")
     parser.add_argument("--headed", action="store_true", help="show the browser window")
     args = parser.parse_args()
 

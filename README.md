@@ -24,7 +24,7 @@ Every number in an answer comes from Python code that actually ran on the data. 
    - **verify:** checks that the code succeeded and printed real output, that no values are NaN or over 100%, and that a report includes a chart. If not, the problems go back to the model (up to 3 retries).
    - **write:** an LLM call turns only the verified tool outputs into Markdown.
 4. **Check.** A numeric checker compares every number in the final text with the tool outputs. Any number it cannot find is flagged in the UI as "not found in the analysis results".
-5. **Refine.** Follow-ups see the previous versions' requests, code, outputs and reports. Filters carry forward (v3 keeps v2's filter unless told otherwise).
+5. **Refine.** Follow-ups see the previous versions' requests, code, outputs and reports. Filters carry forward (v3 keeps v2's filter unless told otherwise). An explicit request for a shorter version overrides the profile's preferred length: the writer is given the previous version's word count and a target of about half.
 
 ## Architecture
 
@@ -125,15 +125,18 @@ All secrets live in `.env`, which is git-ignored. `.env.example` lists every var
 | `MAX_LLM_CALLS_PER_REQUEST` | Hard cap on LLM calls per user request (default 12); one call is always kept for the final write |
 | `LLM_MAX_RETRIES` | Retries with exponential backoff on 429 / 503 errors (default 5) |
 
+The final evaluation runs and the demo use a **billed (Tier 1) Gemini key** with `gemini-3.6-flash`. A free-tier key works for trying the app, but allows only about 20 requests per model per day (see Known limitations).
+
 ## Tests
 
 ```powershell
-npm test               # pytest: 58 fast tests with a fake Gemini (API, agent graph, sandbox, RAG, prompts, numeric check, PII)
+npm test               # pytest: 60 fast tests with a fake Gemini (API, agent graph, sandbox, RAG, prompts, numeric check, PII)
 npm run test:live      # tests that call the real Gemini API (uses a few calls)
 npm run ui:check       # Playwright: drives the real app through a 3-round refinement and saves screenshots
+npm run ui:check -- --scenario demo   # rehearses the recorded demo and saves the session as a backup
 ```
 
-`ui:check` starts the dev servers if they aren't running and saves 1920x1080 screenshots to `docs/screenshots/`.
+`ui:check` starts the dev servers if they aren't running and saves 1920x1080 screenshots to `docs/screenshots/`. The `demo` scenario loads the "Bright Futures Tutoring" profile (creating it on the first run), uploads `youth_tutoring.csv` with name/contact stripping, runs the three demo questions, prints the time per round, and saves the session.
 
 ## Evaluation
 
@@ -152,7 +155,17 @@ npm run eval -- 03     # just one case, by id prefix
 | Unanswerable question | Five-year graduation rates aren't in the data; the agent must say so and explain what data is needed |
 | Two-round refinement | Board summary, then "shorter and only first-time visitors": v2 must be shorter and keep the focus |
 
-Results: [docs/eval/README.md](docs/eval/README.md).
+Latest result for each case (full details, earlier runs and per-run notes: [docs/eval/README.md](docs/eval/README.md)):
+
+| Case | Checks passed | Model | Date |
+|---|---|---|---|
+| [Tutoring funder report](docs/eval/01_tutoring_funder_report.md) | 8/8 | gemini-3.5-flash-lite | 2026-12-05 |
+| [Food pantry simple question](docs/eval/02_food_pantry_simple_question.md) | 6/6 | gemini-3.5-flash-lite | 2026-12-05 |
+| [Volunteer survey (prompt injection)](docs/eval/03_volunteer_survey_prompt_injection.md) | 5/5 | gemini-3.6-flash | 2026-12-07 |
+| [Unanswerable question](docs/eval/04_tutoring_unanswerable_question.md) | 6/6 | gemini-3.5-flash-lite | 2026-12-05 |
+| [Two-round refinement](docs/eval/05_food_pantry_two_round_refinement.md) | 6/6 (v2: 443 → 292 words) | gemini-3.6-flash | 2026-12-07 |
+
+Cases 1, 2 and 4 ran on `gemini-3.5-flash-lite` because the key was still on the free tier at the time and the fallback chain switched models. Cases 3 and 5 were re-run on `gemini-3.6-flash` with a billed key. Case 5 failed its "v2 is shorter" check on both models until the length-override prompt fix described in [How it works](#how-it-works); the earlier runs are kept in `docs/eval/` for comparison.
 
 ## Privacy
 
@@ -168,7 +181,7 @@ Results: [docs/eval/README.md](docs/eval/README.md).
 | PostgreSQL | **SQLite** (`runtime/impactlens.db`) | Single-user local demo; no server to install on Windows |
 | Docker container for running generated code | **Restricted subprocess**: AST allowlist, blocked names/attributes, `open()` guard, 20 s timeout, temp dir with a copy of the data, secrets removed from the environment, `python -I` | Docker isn't available on the target machine. This is **not** full isolation (see Known limitations) |
 | Hosted vector database | **Chroma, local persistent**, with its default ONNX MiniLM embeddings | No account or extra API key needed; the corpus is small (8 docs, ~70 chunks) |
-| Model choice open | **Gemini Flash** via `langchain-google-genai`, with a daily-limit fallback chain | Free tier available for development; tool calling works well |
+| Model choice open | **Gemini Flash** (`gemini-3.6-flash`) via `langchain-google-genai`, with a daily-limit fallback chain | Free tier for development, a billed Tier 1 key for the final evaluation and the demo; tool calling works well |
 | Deployed web app | **Local demo** (two dev servers) | Course demo is recorded locally; no auth or hosting needed |
 
 ## Known limitations
@@ -176,8 +189,9 @@ Results: [docs/eval/README.md](docs/eval/README.md).
 - **The sandbox is not full isolation.** Generated code runs in a separate Python process with an import allowlist, AST checks, a file-access guard and a timeout. A determined attacker could still find a way around a Python-level sandbox (it does not use OS-level isolation such as containers, seccomp or a separate user). This is acceptable for a local, single-user demo with the user's own data, not for a multi-tenant service.
 - **The model sometimes ignores chart styling.** The sandbox sets a default palette and style, but the model sometimes passes its own colors to matplotlib. Charts stay readable but don't always match the default palette.
 - **Numbers are verified, wording is not.** The numeric check flags numbers that don't appear in tool outputs, but it can't catch a correct number used with the wrong description (for example a matched-pairs count described as "students served").
+- **The numeric check only reads digits**, so quantities written in words (e.g. "nearly half") aren't verified.
 - **Free-tier limits.** Without billing, each Gemini model allows about 20 requests per day and one question uses about 4–8. The fallback chain helps, but a full demo plus evaluation needs billing enabled.
-- **Model speed varies.** Some newer preview models were overloaded during development (30–70 s per call), so the default is a model that answered quickly and reliably.
+- **Model speed varies.** The same model can be fast one day and slow the next: `gemini-3.6-flash` answered in about 1.4 s per call on 2026-12-05 but took 14–76 s per call on 2026-12-07. A saved session can be reopened instantly if the API is slow.
 - **Results vary between runs.** The model may choose different groupings or extra code runs for the same question.
 - **Single user, no authentication.** Profiles and saved sessions are visible to anyone using the local app.
 - **Data size.** Uploads are capped at 20 MB, and each code run has a 20-second limit.
