@@ -119,6 +119,7 @@ def build_write_prompt(question: str, request_type: str, code_runs: list[dict], 
                        insufficient: bool) -> str:
     chart_lines = "\n".join(f"![{c['title']}]({c['url']})" for c in charts) or "(no charts were created)"
     previous = versions[-1]["result"].get("report", "") if versions else "(none: first version)"
+    previous_words = word_count(previous) if versions else 0
     insufficient_note = (
         "The analysis found the data cannot fully answer this request. Say so clearly, explain what data "
         "would be needed, and offer what the data can show instead."
@@ -128,7 +129,14 @@ def build_write_prompt(question: str, request_type: str, code_runs: list[dict], 
     return render(load_template("write_prompt.md"), question=question, request_type=request_type,
                   results=format_results(code_runs), charts=chart_lines, guidance=format_guidance(guidance),
                   analyst_notes=analyst_notes or "(none)", previous_report=previous,
-                  insufficient_note=insufficient_note)
+                  insufficient_note=insufficient_note,
+                  previous_words=previous_words or "n/a (this is the first version)",
+                  target_words=round(previous_words / 2) if previous_words else "n/a")
+
+
+def word_count(markdown: str) -> int:
+    """Words in a report, ignoring image lines (embedded charts)."""
+    return sum(len(line.split()) for line in markdown.splitlines() if not line.lstrip().startswith("!["))
 
 
 # --- Logging ---------------------------------------------------------------------------

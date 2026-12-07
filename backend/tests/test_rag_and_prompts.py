@@ -49,3 +49,19 @@ def test_user_prompt_wraps_untrusted_data():
     start, end = user.index("<data>"), user.index("</data>")
     assert start < user.index(injection) < end
     assert "{{" not in user
+
+
+def test_word_count_ignores_chart_images():
+    assert prompts.word_count("## Summary\nWe served 300 students.\n![Chart title here](/api/x.png)\n") == 6
+
+
+def test_write_prompt_gives_half_length_target_for_refinements():
+    previous_report = "## Summary\n" + "word " * 400 + "\n![Chart](/api/c.png)"
+    versions = [{"number": 1, "question": "Write a report.", "result": {"report": previous_report}}]
+    write = prompts.build_write_prompt("Make it shorter.", "report", [], [], [], "", versions, False)
+    assert "about 402 words" in write and "about 201 words" in write
+    assert "overrides the organization's preferred length" in write
+    assert "{{" not in write
+
+    first = prompts.build_write_prompt("Write a report.", "report", [], [], [], "", [], False)
+    assert "n/a (this is the first version)" in first and "{{" not in first
