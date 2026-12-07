@@ -176,7 +176,7 @@ def run_case(client: httpx.Client, case: dict) -> dict:
         upload = client.post(f"{API}/sessions/{session['id']}/upload", files={"file": (case["dataset"], f, "text/csv")},
                              data={"strip_pii": "true"}).raise_for_status().json()
 
-    versions, errors = [], []
+    versions, errors, api_notices = [], [], []
     for question in case["turns"]:
         print(f"    asking: {question}")
         job_id = client.post(f"{API}/sessions/{session['id']}/ask", json={"question": question}).raise_for_status().json()["job_id"]
@@ -185,6 +185,11 @@ def run_case(client: httpx.Client, case: dict) -> dict:
             if job["state"] != "running":
                 break
             time.sleep(2)
+        # Rate-limit, daily-quota and retry messages the agent reported while this request ran.
+        notices = [m for m in job.get("log", []) if re.search(r"limit|rate|quota|busy|retry", m, re.I)]
+        for m in notices:
+            print(f"    API notice: {m}")
+        api_notices += notices
         if job["state"] != "done":
             errors.append(job["error"])
             print(f"    ERROR: {job['error']}")
@@ -193,7 +198,8 @@ def run_case(client: httpx.Client, case: dict) -> dict:
         r = job["result"]["result"]
         print(f"    v{job['result']['number']}: {r['llm_calls']} LLM calls, {r['seconds']}s, models {r['models_used']}")
     client.post(f"{API}/sessions/{session['id']}/save")  # keep it so the UI can show it
-    return {"profile": profile, "session": session, "upload": upload, "versions": versions, "errors": errors}
+    return {"profile": profile, "session": session, "upload": upload, "versions": versions, "errors": errors,
+            "api_notices": api_notices}
 
 
 # --- Markdown output --------------------------------------------------------------------------------
@@ -228,6 +234,9 @@ def write_case_markdown(case: dict, outcome: dict, checks: list, client: httpx.C
     lines += [f"| {name} | {'PASS' if ok else 'FAIL'} | {detail} |" for name, ok, detail in checks]
     if outcome["errors"]:
         lines += ["", f"**Errors:** {'; '.join(outcome['errors'])}"]
+    if "api_notices" in outcome:
+        lines += ["", "**Gemini rate-limit / quota / retry messages during the run:** "
+                  + ("; ".join(outcome["api_notices"]) or "none")]
     if shots:
         lines += ["", "UI screenshots: " + ", ".join(f"[{Path(s).name}](../screenshots/{Path(s).name})" for s in shots)]
 
