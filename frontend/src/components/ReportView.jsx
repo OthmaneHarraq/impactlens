@@ -65,6 +65,14 @@ export default function ReportView({ versions, selected, onSelect, onRollback, s
         <div className="markdown">
           <ReactMarkdown remarkPlugins={[remarkGfm]}>{r.report}</ReactMarkdown>
         </div>
+
+        <p className="ai-notice" data-testid="ai-notice">
+          AI-generated analysis. Check the Code used panel and the limitations before sharing. Not a substitute
+          for a professional evaluator, especially for claims that the program caused an outcome.
+          {r.flagged_numbers?.length > 0 && (
+            <span data-testid="ai-notice-flagged"> Some numbers could not be verified against code output.</span>
+          )}
+        </p>
       </article>
 
       {/* key: switching versions remounts the panels, so they start collapsed */}

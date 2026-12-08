@@ -130,7 +130,7 @@ The final evaluation runs and the demo use a **billed (Tier 1) Gemini key** with
 ## Tests
 
 ```powershell
-npm test               # pytest: 60 fast tests with a fake Gemini (API, agent graph, sandbox, RAG, prompts, numeric check, PII)
+npm test               # pytest: 63 fast tests with a fake Gemini (API, agent graph, sandbox, RAG, prompts, numeric check, PII, report notice)
 npm run test:live      # tests that call the real Gemini API (uses a few calls)
 npm run ui:check       # Playwright: drives the real app through a 3-round refinement and saves screenshots
 npm run ui:check -- --scenario demo   # rehearses the recorded demo and saves the session as a backup
